@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// The ways to make this video with what you have: a connected tool, or locally with Remotion, Blender or the
+// built-in browser kit, plus the voice options. Says what each needs, what happens, how fast, what it costs.
+//   node scripts/ways.mjs [--look 2d|3d|real] [--connected "higgsfield, fish audio"] [--job voice]
+//   node scripts/ways.mjs --say script.txt vo.wav       free computer voice (Windows, Mac or Linux)
+// --connected: the agent passes the names of the connectors it can see in its own tool list.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { args, findBrowser } from './browser.mjs';
+
+const run = (c, a) => spawnSync(c, a, { encoding: 'utf8', timeout: 20000 });
+const ok = (c, a = ['--version']) => { const r = run(c, a); return !r.error && r.status === 0 };
+const win = process.platform === 'win32', mac = process.platform === 'darwin';
+
+// what connected tools are good for, by name
+export const KNOWN = [
+  [/higgsfield/i, 'video', 'AI video and images from many models (credits)'],
+  [/magnific|freepik/i, 'video', 'AI images and video, upscaling (credits)'],
+  [/kling|runway|luma|pika|veo|sora|seedance|vidiq|grok/i, 'video', 'AI video clips (credits)'],
+  [/fish/i, 'voice', 'natural voices and cloning (credits)'],
+  [/elevenlabs|eleven/i, 'voice', 'natural voices, sound effects and music (credits)'],
+  [/heygen/i, 'voice', 'avatars and voices (credits)'],
+  [/canva/i, 'picture', 'thumbnails and covers from templates'],
+  [/blender/i, 'local3d', 'drives your local Blender'],
+];
+
+function blender() {
+  if (ok('blender')) return 'blender';
+  const c = win ? (() => { const d = 'C:/Program Files/Blender Foundation'; try { return fs.readdirSync(d).sort().reverse().map(v => path.join(d, v, 'blender.exe')).find(f => fs.existsSync(f)) } catch { return null } })()
+    : mac ? '/Applications/Blender.app/Contents/MacOS/Blender' : null;
+  return c && fs.existsSync(c) ? c : null;
+}
+function remotion() {
+  for (let d = process.cwd(); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', 'remotion'))) return d; if (path.dirname(d) === d) break }
+  return process.env.REMOTION_DIR && fs.existsSync(process.env.REMOTION_DIR) ? process.env.REMOTION_DIR : null;
+}
+function computerVoices() {
+  if (win) { const r = run('powershell', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name }']); return r.status === 0 ? r.stdout.trim().split(/\r?\n/).filter(Boolean) : [] }
+  if (mac) { const r = run('say', ['-v', '?']); return r.status === 0 ? r.stdout.trim().split('\n').map(l => l.split(/\s{2,}/)[0]).slice(0, 8) : [] }
+  return ok('espeak-ng') ? ['espeak-ng'] : [];
+}
+export function say(textFile, out) {
+  const text = fs.readFileSync(textFile, 'utf8').replace(/\s+/g, ' ').trim(), o = path.resolve(out);
+  if (win) {
+    const tmp = path.join(os.tmpdir(), 'ways-say.txt'); fs.writeFileSync(tmp, text);
+    const r = run('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = -1; $s.SetOutputToWaveFile('${o.replace(/'/g, "''")}'); $s.Speak([IO.File]::ReadAllText('${tmp.replace(/'/g, "''")}')); $s.Dispose()`]);
+    if (r.status) throw Error(r.stderr);
+  } else if (mac) { const r = run('say', ['-o', o, '--data-format=LEI16@44100', '-f', textFile]); if (r.status) throw Error(r.stderr) }
+  else { const r = run('espeak-ng', ['-w', o, text]); if (r.error || r.status) throw Error('Install espeak-ng (apt-get install espeak-ng), or use a connected voice tool.') }
+  return o;
+}
+
+// every job in a video: the free way (open source, run in code by the assistant) and the paid way (a connected tool)
+// shortcut: install sizes and names are from 2026-12; re-check with toolbox.mjs refresh when a route fails
+export const JOBS = [
+  ['voice', 'your own recording; the computer voice (--say); Kokoro or Piper (Python, free, natural enough, a few hundred MB)', 'Fish Audio, ElevenLabs, HeyGen'],
+  ['word times and captions', 'whisper.cpp or faster-whisper (free, offline), captions drawn in code (captions.mjs, Remotion, HyperFrames)', 'none needed'],
+  ['sound effects', 'free libraries (guides/sound.md), or made in code with sound.mjs', 'ElevenLabs sound effects'],
+  ['music', 'free libraries (YouTube Audio Library, Pixabay), or a simple bed made in code with sound.mjs', 'a music generator (ElevenLabs, Suno)'],
+  ['pictures and stills', 'drawn in code (kit.js, SVG, canvas), Blender renders, or your own photos', 'image models (Higgsfield, Magnific, ChatGPT or Grok images)'],
+  ['cutouts (background removal)', 'rembg (Python, free)', 'Magnific, Canva'],
+  ['upscaling', 'Real-ESRGAN (free, runs on the graphics card)', 'Magnific, Topaz'],
+  ['motion graphics, text, maps', 'HyperFrames or Remotion (HTML or React to video), kit.js', 'Canva, an AI video tool'],
+  ['3D scenes and characters', 'Blender (free), three.js in the browser (film.mjs, zach-d-films)', 'an AI video tool, 3D model generators'],
+  ['moving footage', 'stills moved in code (pans, parallax, layers); archive footage you may use', 'AI video (Higgsfield, Kling, Seedance, Veo)'],
+  ['cutting and finishing', 'ffmpeg (free), finish.mjs, mix.mjs', 'none needed'],
+  ['thumbnail or cover', 'thumb.mjs from your best frame', 'an image tool, Canva'],
+];
+
+// how close each route can get to a look, said plainly. A route that cannot reach the look fails however good the numbers are.
+export const REACH = {
+  tool: { '2d': ['medium', 'drawn styles drift between clips; lines and colours wobble'], '3d': ['high', 'cartoon 3D is what these models do best'], real: ['high', 'the only route to near-real people, skin and metal'] },
+  remotion: { '2d': ['high', 'flat drawings, text, maps and stills moved exactly'], '3d': ['low', 'no 3D characters; only pre-rendered clips cut together'], real: ['low', 'edits real footage or AI clips, cannot make them'] },
+  blender: { '2d': ['medium', 'grease pencil or inked toon shading, slow to set up'], '3d': ['high', 'real models, light and camera'], real: ['medium', 'near-real only with good models and textures and hours of rendering'] },
+  kit: { '2d': ['high', 'what the kit was made for'], '3d': ['medium', 'simple procedural shapes in three.js: reads as a toy next to a polished 3D look'], real: ['low', 'cannot draw near-real people; it will look cheap next to the reference'] },
+};
+export const reach = (route, look) => REACH[route]?.[look] ? `Reaches a ${look} look: ${REACH[route][look][0].toUpperCase()} (${REACH[route][look][1]}).` : null;
+
+function report({ look = 'any', connected = '', job = '' }) {
+  const tools = connected.split(',').map(s => s.trim()).filter(Boolean).map(n => { const k = KNOWN.find(([re]) => re.test(n)); return { name: n, kind: k?.[1] || 'other', what: k?.[2] || 'see its own tools' } });
+  const vid = tools.filter(t => t.kind === 'video'), vo = tools.filter(t => t.kind === 'voice');
+  const B = blender(), R = remotion(), br = !!findBrowser(), ff = ok('ffmpeg', ['-version']), voices = computerVoices();
+  const out = ['WHAT YOU HAVE',
+    `- Connected: ${tools.length ? tools.map(t => `${t.name} (${t.what})`).join(', ') : 'none'}`,
+    `- On this computer: ${[br && 'a browser', ff && 'ffmpeg', R && 'Remotion (' + R + ')', B && 'Blender', voices.length && voices.length + ' computer voice' + (voices.length > 1 ? 's' : '')].filter(Boolean).join(', ') || 'nothing yet (run doctor.mjs)'}`, '', 'WAYS TO MAKE IT'];
+  const ways = [];
+  const add = (id, name, fit, lines) => ways.push({ id, name, fit: fit + ({ high: 0.5, medium: 0.2 }[REACH[id]?.[look]?.[0]] || 0), lines: reach(id, look) ? [reach(id, look), ...lines] : lines });
+  add('tool', vid.length ? `Connected tool: ${vid.map(t => t.name).join(' or ')}` : 'A connected AI tool (Higgsfield, Magnific, Kling and others)', look === 'real' ? 3 : look === 'any' ? 1 : 0, [
+    vid.length ? 'Needs: nothing more; quote the credits and get a yes before each batch.' : 'Needs: connect one in Claude (Settings > Connectors), then come back. Nothing to install.',
+    'Happens: you approve a still per shot, the tool animates each one into a clip, the clips are cut to the voice.',
+    'Speed: minutes per clip, waiting on the service. Cost: credits for every clip and every redo.',
+    'Best for: near-real or painted looks. Risk: faces and props drift between clips; check every frame.']);
+  add('remotion', 'Local: Remotion', look === '2d' ? 3 : look === 'any' ? 2 : 1, [
+    R ? 'Needs: already installed.' : 'Needs: Node 18 or newer, then `npm i remotion @remotion/cli` in the project (it fetches its own Chrome on the first render, a few hundred MB).',
+    'Happens: the video is React code. Pictures, text, captions, charts and maps are laid out and moved frame by frame, timed to the voice.',
+    'Speed: quick to change and quick to render (about real time to a few times slower on a laptop). Free.',
+    'Best for: 2D motion graphics, captions, explainers built from stills and maps. Not for 3D characters.']);
+  add('blender', 'Local: Blender', look === '3d' ? 3 : 1, [
+    B ? 'Needs: already installed' + (tools.some(t => t.kind === 'local3d') ? ', and the Blender connector lets Claude drive it.' : '. Connect a Blender MCP so Claude can drive it, or Claude writes Python you run in Blender.') : 'Needs: Blender 4 or newer (free, about 400 MB from blender.org), a graphics card helps a lot, and a Blender MCP connector so Claude can drive it.',
+    'Happens: real 3D sets, characters, lights and camera moves are built in Blender, rendered as frames, then cut to the voice.',
+    'Speed: the slowest. Eevee takes seconds a frame, Cycles tens of seconds a frame: a 60 s Short can take hours. Free.',
+    'Best for: 3D worlds, toon or inked 3D, anything the camera must fly through.']);
+  add('kit', 'Built in: the browser kit (kit.js, film.mjs)', look === 'any' ? 2 : 1, [
+    br && ff ? 'Needs: nothing, it works here now.' : 'Needs: a browser and ffmpeg (run doctor.mjs).',
+    'Happens: the style is drawn in code from its own plan: 2D drawings with kit.js, simple 3D with three.js in film.mjs.',
+    'Speed: about 0.2 to 0.5 s a frame. Free. Best for: drawn-in-code styles (stick figure, blueprint, pixel, cutout, simple 3D cartoon).']);
+  ways.sort((a, b) => b.fit - a.fit);
+  ways.forEach((w, i) => out.push(`${String.fromCharCode(65 + i)}. ${w.name}${i === 0 ? '  (best fit for ' + (look === 'any' ? 'this' : 'a ' + look + ' look') + ')' : ''}`, ...w.lines.map(l => '   ' + l)));
+  out.push('', 'VOICE');
+  out.push(vo.length ? `- Connected: ${vo.map(t => t.name).join(' or ')}: natural, costs credits.` : '- Connect a voice tool (Fish Audio, ElevenLabs) for a natural voice; costs credits.');
+  out.push(voices.length ? `- Free and offline: the computer voice (${voices.slice(0, 3).join(', ')}). Sounds robotic; fine for a draft or timing. \`node scripts/ways.mjs --say script.txt vo.wav\`` : `- Free and offline: ${win ? 'Windows has System.Speech built in' : mac ? 'the Mac say command' : 'espeak-ng (apt-get install espeak-ng)'}; not found working here.`);
+  out.push('- Your own voice: record on a phone in a quiet room. Free, and people trust it most.');
+  const J = JOBS.filter(([n]) => !job || n.includes(job.toLowerCase()));
+  out.push('', 'EVERY JOB: FREE IN CODE, OR PAID THROUGH A CONNECTED TOOL', ...J.map(([n, free, paid]) => { const have = tools.filter(t => paid.toLowerCase().includes(t.name.toLowerCase().split(' ')[0])).map(t => t.name); return `- ${n}: free: ${free}. Paid: ${have.length ? have.join(', ') + ' (connected)' : paid}.` }),
+    'Free ways cost only tokens and your computer\'s time; the assistant installs and runs them. Paid ways cost credits: quote first.');
+  const real = ways.filter(w => w.fit >= 2);
+  out.push('', real.length > 1 ? `STILL OPEN (one question): which way, ${ways.map((w, i) => String.fromCharCode(65 + i)).join(', ')}? And which voice?` : `Going with ${ways[0].name} unless the user says otherwise.`);
+  return out.join('\n');
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const a = args(process.argv.slice(2));
+  if (a.say) { console.log('Wrote ' + say(a.say, a._[0] || 'vo.wav')) }
+  else console.log(report(a));
+}
